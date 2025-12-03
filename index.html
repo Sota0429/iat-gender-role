@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>ライトIAT（性別 × 役割）</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #111;
+      color: #f5f5f5;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      margin: 0;
+    }
+    #container {
+      max-width: 800px;
+      text-align: center;
+    }
+    #instructions {
+      margin-bottom: 16px;
+      line-height: 1.6;
+      white-space: pre-line;
+    }
+    #mapping {
+      margin-bottom: 16px;
+      font-weight: bold;
+    }
+    #stimulus {
+      font-size: 48px;
+      margin: 24px 0;
+      min-height: 72px;
+    }
+    #feedback {
+      height: 24px;
+      margin-bottom: 12px;
+    }
+    #feedback.error {
+      color: #ff5555;
+    }
+    button {
+      padding: 10px 20px;
+      font-size: 18px;
+      cursor: pointer;
+      border-radius: 6px;
+      border: none;
+      background: #00aaff;
+      color: #000;
+    }
+    button:hover {
+      background: #44ccff;
+    }
+  </style>
+</head>
+<body>
+
+<div id="container">
+  <div id="instructions"></div>
+  <div id="mapping"></div>
+  <div id="stimulus"></div>
+  <div id="feedback"></div>
+  <button id="startButton">ゲームを開始</button>
+</div>
+
+<script>
+  // ==== 刺激語リスト（汎用企業向け） ====
+  const stimuliPool = {
+    male:      ["男性", "彼", "父親", "夫", "男子"],
+    female:    ["女性", "彼女", "母親", "妻", "女子"],
+    leader:    ["管理職", "リーダー", "昇進", "決断", "責任者", "キャリア"],
+    support:   ["サポート", "調整役", "ケア", "家事", "支援", "事務"]
+  };
+
+  // ==== ブロック定義 ====
+  // E / I キーの割当はここで決める
+  const blocks = [
+    {
+      name: "練習1：性別カテゴリーの練習",
+      type: "practiceGender",
+      trials: 12,
+      mapping: {
+        E: ["male"],      // Eキー：男性
+        I: ["female"]     // Iキー：女性
+      }
+    },
+    {
+      name: "練習2：役割カテゴリーの練習",
+      type: "practiceRole",
+      trials: 12,
+      mapping: {
+        E: ["leader"],    // Eキー：リーダー役割
+        I: ["support"]    // Iキー：サポート・ケア役割
+      }
+    },
+    {
+      name: "本番1：男性×リーダー（仮一致）",
+      type: "congruent",
+      trials: 36,
+      mapping: {
+        E: ["male", "leader"],   // Eキー：男性 or リーダー
+        I: ["female", "support"] // Iキー：女性 or サポート
+      }
+    },
+    {
+      name: "本番2：女性×リーダー（仮不一致）",
+      type: "incongruent",
+      trials: 36,
+      mapping: {
+        E: ["female", "leader"], // Eキー：女性 or リーダー
+        I: ["male", "support"]   // Iキー：男性 or サポート
+      }
+    }
+  ];
+
+  let currentBlock = -1;
+  let currentTrials = [];
+  let idx = -1;
+  let awaiting = false;
+  let startTime = 0;
+  const results = [];
+
+  const elInstr = document.getElementById("instructions");
+  const elMap   = document.getElementById("mapping");
+  const elStim  = document.getElementById("stimulus");
+  const elFeed  = document.getElementById("feedback");
+  const btn     = document.getElementById("startButton");
+
+  // ==== ユーティリティ ====
+  function shuffle(arr){
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  // 配列からランダムに1つ
+  function choice(arr){
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  // カテゴリからランダムな単語
+  function randomWord(category){
+    return choice(stimuliPool[category]);
+  }
+
+  function avg(arr){
+    return arr.reduce((a,b)=>a+b,0) / arr.length;
+  }
+
+  function label(cat){
+    if (cat === "male")    return "男性";
+    if (cat === "female")  return "女性";
+    if (cat === "leader")  return "リーダー／管理職・キャリア志向";
+    if (cat === "support") return "サポート／ケア・支援役割";
+  }
+
+  // ==== 試行生成 ====
+  function genTrials(b){
+    const list = [];
+    if (b.type === "practiceGender") {
+      for (let i = 0; i < b.trials; i++) {
+        const c = Math.random() < 0.5 ? "male" : "female";
+        list.push({category: c, word: randomWord(c)});
+      }
+    } else if (b.type === "practiceRole") {
+      for (let i = 0; i < b.trials; i++) {
+        const c = Math.random() < 0.5 ? "leader" : "support";
+        list.push({category: c, word: randomWord(c)});
+      }
+    } else {
+      const cats = ["male", "female", "leader", "support"];
+      for (let i = 0; i < b.trials; i++) {
+        const c = choice(cats);
+        list.push({category: c, word: randomWord(c)});
+      }
+    }
+    return shuffle(list);
+  }
+
+  // ==== ブロック制御 ====
+  function showBlock(){
+    currentBlock++;
+    if (currentBlock >= blocks.length) {
+      finish();
+      return;
+    }
+    const b = blocks[currentBlock];
+    currentTrials = genTrials(b);
+    idx = -1;
+    awaiting = false;
+    elStim.textContent = "";
+    elFeed.textContent = "";
+    elInstr.textContent = b.name;
+    elMap.textContent =
+      `Eキー：${b.mapping.E.map(label).join(" / ")}　｜　` +
+      `Iキー：${b.mapping.I.map(label).join(" / ")}`;
+    btn.textContent = "このブロックを開始";
+    btn.style.display = "inline-block";
+  }
+
+  function startTrials(){
+    btn.style.display = "none";
+    nextTrial();
+  }
+
+  function nextTrial(){
+    idx++;
+    if (idx >= currentTrials.length) {
+      awaiting = false;
+      elInstr.textContent = blocks[currentBlock].name + " は終了です。下のボタンで次へ。";
+      elMap.textContent = "";
+      btn.textContent = "次のブロックへ";
+      btn.style.display = "inline-block";
+      return;
+    }
+    const t = currentTrials[idx];
+    elStim.textContent = t.word;
+    elFeed.textContent = "";
+    startTime = performance.now();
+    awaiting = true;
+  }
+
+  // ==== キー入力 ====
+  document.addEventListener("keydown", e => {
+    if (!awaiting) return;
+    const k = e.key.toUpperCase();
+    if (k !== "E" && k !== "I") return;
+
+    const b  = blocks[currentBlock];
+    const t  = currentTrials[idx];
+    const rt = performance.now() - startTime;
+    const OK = b.mapping[k].includes(t.category);
+
+    results.push({ block: b.type, cat: t.category, ok: OK, rt });
+
+    if (!OK) {
+      elFeed.textContent = "×";
+      elFeed.className   = "error";
+      awaiting = false;
+      setTimeout(nextTrial, 400);
+    } else {
+      elFeed.textContent = "";
+      elFeed.className   = "";
+      awaiting = false;
+      setTimeout(nextTrial, 80);
+    }
+  });
+
+  // ==== 終了時の結果表示 ====
+  function finish(){
+    elStim.textContent = "";
+    elMap.textContent  = "";
+    elFeed.textContent = "";
+
+    const cong = results
+      .filter(r => r.block === "congruent" && r.ok)
+      .map(r => r.rt);
+    const incong = results
+      .filter(r => r.block === "incongruent" && r.ok)
+      .map(r => r.rt);
+
+    const mc = avg(cong);
+    const mi = avg(incong);
+    const diff = mi - mc;
+
+    let msg = "ゲーム終了です。あなたの結果は次の通りです。\n\n";
+    msg += `男性×リーダー（仮一致条件）の平均RT：${Math.round(mc)} ms\n`;
+    msg += `女性×リーダー（仮不一致条件）の平均RT：${Math.round(mi)} ms\n\n`;
+
+    if (diff > 60) {
+      msg += "→ 「男性リーダー／女性サポート」という連想に、\n   無意識レベルで比較的強く引きずられている可能性があります。\n\n";
+    } else if (diff > 20) {
+      msg += "→ 「男性リーダー／女性サポート」という連想に、\n   やや引きずられている可能性があります。\n\n";
+    } else if (diff > -20) {
+      msg += "→ 性別と役割の結びつきについて、\n   反応速度上は大きな偏りは見られませんでした。\n\n";
+    } else {
+      msg += "→ 「女性リーダー／男性サポート」という組み合わせにも、\n   比較的スムーズに反応している可能性があります。\n\n";
+    }
+
+    msg += "こうした無意識の連想は、\n";
+    msg += "・昇進・任命の判断\n";
+    msg += "・会議で「誰に」発言させるか\n";
+    msg += "・重要案件を「誰に」任せるか\n";
+    msg += "といった場面で、意図しない形で影響することがあります。\n\n";
+    msg += "※この結果は、あなたの人格や能力を評価するものではありません。\n";
+    msg += "※誰にでも存在する「無意識の連想」の一側面を見える化したものです。";
+
+    elInstr.textContent = msg;
+    btn.style.display = "none";
+  }
+
+  // ==== ボタン制御 ====
+  btn.addEventListener("click", () => {
+    if (currentBlock === -1) {
+      showBlock();
+      return;
+    }
+    if (idx >= currentTrials.length) {
+      showBlock();
+      return;
+    }
+    startTrials();
+  });
+
+  // 初期メッセージ
+  elInstr.textContent = "これから「性別と役割の無意識の結びつき」を見るミニゲームを行います。\n\nEキーとIキーのみを使います。";
+  elMap.textContent   = "準備ができたら、下のボタンを押してください。";
+</script>
+
+</body>
+</html>
